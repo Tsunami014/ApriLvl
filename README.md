@@ -19,58 +19,65 @@ nix-shell --run 'python3 sample'
 
 ---
 
-# Basic `.apr` file structure
-==TODO: This==
+# Basic `.apr` file format
 
 ---
 
 # `.apr` file specifications
 
-> [!NOTE]
-> This may seem like a lot, but a lot of this is just specifics you don't need to know for regular usage.
-> It is designed to be similar to other languages such as TOML.
-
-
 ## Whitespace
 - Tabs are equivalent to spaces
 - Multiple spaces are the same as one space
-- Extra spaces at the start and end of a line is ignored
-    - It is recommended to use indentation to make your files easier to read
+- Extra spaces/indentation at the start and end of a line is ignored
+    - It is recommended to use indentation consistently to make your files easier to read
+- None of these rules apply inside strings
 
 ## Comments
 C-style comments can be used (except when inside a string), those being;
 
 - Marking the rest of a line as a comment with `//`
-- Marking part of a line as a comment with `/*` and `*/`
+- Marking multiple lines as a comment with `/*` and `*/`
 
-For example;
+For example; (not valid code, just demonstrative)
 
-```c
+```
 // Comment
 file contents // Another comment
-file /* Comment */ contents
 /*
 Multiline
 Comment
 */
-string "// Not a comment"
-/* Another
+string "// Not a comment" /* Another
 Multiline
 Comment */
 ```
+
+Note that comments before the end of a line (i.e. having non-comment file contents after a closing `*/`) is not allowed. This includes; (not valid code, just demonstrative)
+
+```
+file /* Invalid comment */ contents
+
+/*
+Invalid comment
+*/ file contents
+```
+
+Comments also do not nest.
 
 ## Types
 These types are not used by themselves but instead are used in different places throughout the files. It will be explained which types are usable where, as only a subset of types is usable depending on the place.
 
 - Numbers e.g. `123`
-    - Leading zeros and `+` are allowed but discouraged, e.g. `0123`, `+12` (leading zeros are fine in numbers with different bases though)
+    - Leading zeros are allowed, e.g. `0123` and `0x02FA`
+    - Prefixing with `+` is allowed but discouraged, e.g. `+12`
     - `+0` and `-0` are equivalent to `0`
-    - Numbers of bases 2, 8, or 16 e.g. `0b0110`, `0o755`, `0xdeadBEEF` (capitalisation does not matter for digits, and leading `+` and `-` are not allowed)
+    - Numbers of bases 2, 8, or 16 e.g. `0b0110`, `0o755`, `0xdeadBEEF` (capitalisation does not matter for digits, and leading `+` and `-` are still allowed, e.g. `-0xFF`)
     - Negative and floating point numbers, e.g. `-12.5` (`.5` is equivalent to `0.5`, but `7.` is invalid)
     - Separators (that will be ignored), e.g. `1_22_333`, `0xdead_beef`, `1_200.43_25` (separator must have at least one digit on either side)
-- Boolean/Null values; `true`, `false`, `null`/`none` (must be lower-case)
+- Boolean/Null values; `true`, `false`, `none` (must be lower-case)
 - Strings (see below)
-- Bare string types (see below)
+
+- Name (a special type, only used in certain places; see below)
 
 ### Strings
 Do not use strings for storing binary data, instead use encoding strategies such as base64 or hexadecimal numbers.
@@ -98,28 +105,62 @@ Do not use strings for storing binary data, instead use encoding strategies such
 For *both types* of multiline strings, a newline immediately following the opening delimiter will be trimmed (all other whitespace will remain, except when `\` is used in basic multiline strings as seen above).
 
 For example the following are exactly identical:
-```py
-str1 = "The quick brown fox jumps over the lazy dog."
+```
+"The quick brown fox jumps over the lazy dog."
 
-str2 = """
+"""
 The quick brown \
 
 
   fox jumps over \
     the lazy dog."""
 
-str3 = """\
+"""\
        The quick brown \
        fox jumps over \
        the lazy dog.\
        """
 ```
 
-### Bare string types
-Bare strings do not need to be contained within quotes but have a more strict structure depending on the usage.
+### Name types
+The name type is only used in certain places.
+It may only contain ASCII letters, digits, underscores and dashes (`A-Za-z0-9_-`), and must start with a letter or underscore.
+They do not need to be surrounded by anything (unlike a string).
 
-- Names: only contain ASCII letters, digits, underscores and dashes (`A-Za-z0-9_-`) and must start with a letter or underscore.
-- File paths: only contain ASCII letters, digits, underscores, dots, dashes, forward slashes and plus (`A-Za-z0-9_\.\/+-`). They can start with anything.
+
+## Frontmatter
+Frontmatter is the contents before the first header. These are special instructions only able to be used here.
+There is one instruction per line.
+
+### Including files
+All files only contain what is in the file and what is included (and what is non-privately included from those files, etc. etc. until the recursion limit or an infinite loop where it will error).
+If a file is included in multiple places it will be cached (also meaning there will be no duplicate name issues).
+
+File inclusions are collected first before any other file contents are evaluated, so where in the file it is included will not matter.
+
+`include "filename.apr"`
+
+Includes the provided file's contents to be usable in the current file (and all files that import this). Filenames are relative to the file it is defined in. If a file is not found it will error.
+
+The filename must be a `string` type.
+
+`private include "filename.apr"`
+
+Same, but if another file includes this one, the contents of `filename.apr` will not be present for it.
+
+Examples:
+
+```
+include "file.apr"
+include "../special%\"fil[e]\".apr"
+private include './filename.apr'
+```
+
+Absolute paths (starting from `/`) are allowed but HEAVILY discouraged.
+
+#### Including levels
+You can use a `level` object to use levels in other levels, and you can also `include` the levels from other files.
+If you want one large map, it is a good idea to split it into smaller levels in separate files (and potentially a subfolder) and have one main file include all of them.
 
 
 ## Headers
@@ -128,91 +169,64 @@ The "contents" (everything that comes after a header until the next header or en
 
 Whitespace at the start and end of a header is also ok and will be ignored (e.g. `[ header ]`)
 
-### Including files
-All files are sandboxed, so dependencies will need to be reincluded in each file that needs them (but it will be cached), although if an included file has itself a (non-private) include, everything from both files will be available (unless it is a private include). This works for any depth up until the recursion limit, and will crash when reached or when infinite loops are present.
-
-File inclusions are collected first before any other file contents are evaluated, so where in the file it is included will not matter.
-
-`[include filename.apr]`
-
-Includes the provided file's contents in that place. Filenames are relative to the file it is defined in. If a file is not found it is skipped (with a warning).
-This should not have any contents.
-
-The filename is a `file path bare string` type or regular `string` type.
-
-`[private include filename.apr]`
-
-Same, but if another file includes this one, the contents of `filename.apr` will not be present for it.
-
-Examples:
-
-```
-[include ../hi.apr]
-    [ private include file.apr ]
-[ include   "*special*\"file\".apr" ]
-[include './file\name.apr']
-```
-
-#### Including level files
-Use an `include` header to include the file. This will make all levels accessible from that file.
-You can then use a `level` object to include levels in other levels.
-If you want one large map, it is a good idea to split it into smaller levels in separate files (and potentially a subfolder) and have one main file include all of them.
-
 ### Level data
 `[level MyLevel]`
 
 The contents of this block define a "level" (self-contained area of map).
 
-The level name is a `name bare string` type or regular `string` type.
-
+The level name is a `name` or `string` type.
 2 levels cannot have the same name, even from imported files.
 
-Excluding a level name (just `[level]`) marks the level the "main level" of the file.
-It also is not visible when included to other files (meaning multiple files can each have a main level).
+Level data is comprised of multiple object definitions, each of which contains;
+- The object name to instantiate (prefixed with `;`)
+- Any number of tags
+- Any number of arguments
 
-Level data is comprised of objects on new lines, where each contains first a name, then optionally any number of tags, then optionally arguments.
-A tag can have a newline before it, and arguments can have newlines in the braces.
-Here are examples of correct formatting (remember that all indentation after newlines will be stripped);
+These are all separated by at least one whitespace character.
+
+Here are examples of suggested formatting; (you are free to do whatever, but please make it consistent!) (The last is my favourite)
 
 ```
-mytype:.cls@1,1("argument one")
+;point #main +1,1
+    ;mytype2 (5,-4) @main arg=Hello arg2=false
 
-    mytype2
-    : $obj .cls1
-    @ 1, 1
+    ;mytype
+        @main
+        #obj1
+        (10,10)
+        arg="Hello, World"
 
-mytype3 @10, 10 (
-    "argument one",
-    12345,
-    "Argument 2",
-)
+    ;mytype2 :obj1 @main (2,3)
+        arg2=true
+        arg3=123.456
 ```
 
 #### Tags
-- `:from` - an object to 'extend from' - this new object's origin will be the same as this one's. Otherwise, will use (0,0).
-    - This uses object finding selectors (see below).
-    - There can only be one of these per object.
-- `@x, y` - move an object's origin from the otherwise used one (either 0,0 or if use the from, that object's origin)
-    - There can only be one of these per object.
-- `#class` - add "classes" to the object (no effect, and can be named anything - only used for later finding the object with selectors)
+These can be in any order (including multiples; e.g. `#class1:selector#class2` is valid, but it is recommended to keep similar tags together).
+
+- `:selector` - copies *all arguments* (*not tags*) from the object found by the object finding selector (see below) `selector`
+    - It only copies arguments that are shared by the same base class
+    - There can only be one of these max per object
+- `@selector` - copies *only the global position* from the object found by the object finding selector `selector` (see below for object finding selectors)
+    - There can only be one of these max per object
+- `(x,y)` - move an object's origin from the otherwise used one (either 0,0 or if `@selector` is used then offsets from that position)
+    - `x` and `y` must be `number` types and separated by a comma with no whitespace.
+    - There can only be one of these per object
+- `#class` - add "classes" to the object (only acts as a selector, apart from that has no effect)
+    - Classes must be a `name` type.
     - There can be any number of these per object, but only one of each class maximum (e.g. `#class#class` is invalid)
 
 #### Arguments
-Arguments are contained within `()` brackets, and should be as defined in the declaration.
+Arguments are key value pairs separated by `=` (and no whitespace).
 
-Just like python there are arguments that are positional, keyword, or either, and are used in the same way (e.g. `(arg1, arg2, key:keyarg)`). Positional arguments cannot come after keyword arguments.
-
-Using an empty argument will use the default for that positional argument, allowing (but not encouraged) required positional arguments after optional ones. An example is: `(arg1, , arg3)`
+The left hand side must be a `name` type, and the right hand side can be any type (including `name` types -  they are inferred as strings)
 
 #### Object finding selectors
-An object finding selector uses as many of the following stuck together as necessary;
-- `.class` finds an object with that class name
-- `$type` finds an object with that type
+An object finding selector is a comma separated (no whitespace) list of `name` types, each naming a `#class` (without the `#`).
+Each object *above this one* is scanned (nearest first) to find one which has every class from the selector's list.
 
-It scans every object *above this one* to find one which fits all the criteria.
-
-For example;
-`.cls.cls2$mytype` finds the first object above this one which has both class `cls` and `cls2` and is of type `mytype`.
+It is preferred to have more specific classes than more selectors.
+In some cases it's best to use more unique classes, in other cases it's best to use multiple generic classes (and in some cases it's good to have both); find whatever works best for what you're doing.
 
 
 ### Tileset declarations
@@ -222,22 +236,23 @@ For example;
 ### Object declarations
 `[decl obj MyObj]`
 
-Or `[decl obj:ParentObject MyObject]` to copy all keys from an existing object
+Or `[decl obj:ParentObject MyObject]` to copy all arguments from an existing object (extending it)
 
-Objects have properties, which are defined after the header on new lines.
-Each property line has a prefix to discern how it can be referenced.
-Arguments are in order of how they must be used.
+Object names are the `name` type.
+2 objects cannot have the same name, even from imported files or builtin objects.
 
-The prefix can be `>` (and can have multiple names, e.g. "`> name`" or "`> name1 name2 ...`") to pull properties from the parent to use in this object's arguments. If optional arguments are not pulled from the parent they will use their defaults, and if required arguments are not pulled from the parent it will error.
+The contents under this header are whitespace separated argument names (and optional defaults, separated by `=` and no whitespace).
+These can also be suffixed with `,` for readability, though if you are doing this you should suffix everything with `,` and not only some.
+Argument names are the `name` type.
 
-Otherwise the prefix can be either `-` (for positional arguments), `:` (for keyword arguments), or `#` (for unsettable arguments - only really useful when) and optionally include a default value; for example: `- name` or `: name default`.
-
-If a name is overridden (including if you bring it with `>` and then define it again) it will error, but if a name is overridden from a parent property it will use the new specifications instead (including adding/removing the default).
+All arguments from the parent object are inherited.
+No arguments can have the same name, unless it is an argument from a parent class in which case it will have its default value overridden or removed according to the new definition (but will still count as the same attribute for `:from` tags)
 
 
 #### Built-in objects
-- `point` - A point, does not display anything.
-- `level` - Import another level file and start its origin here
+- `point` - A point, does not display anything
+- `level` - Use another level at that position
+    - `name="LvlName"` - The name of the level to load
 
 
 ## Best practices
